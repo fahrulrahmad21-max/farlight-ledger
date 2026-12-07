@@ -55,6 +55,7 @@ class AssetView:
 class Bot:
     def __init__(self):
         self.views = {}
+        self.ever_traded = False  # set once any buy fills; gates the late-window fallback entry
 
     def view(self, asset):
         v = self.views.get(asset)
@@ -72,6 +73,7 @@ class Bot:
                 if pend[0] == "buy":
                     v.held = True
                     v.peak = close
+                    self.ever_traded = True
                 else:
                     v.held = False
                     v.cool = COOLDOWN
@@ -96,13 +98,22 @@ class Bot:
         # Not held: enter only on a confirmed slow uptrend, after the warmup, outside cooldown.
         if v.n < SLOW or v.cool > 0:
             return HOLD
-        if not (v.ema_f > v.ema_s and close > v.ema_s):
-            return HOLD
-        window = v.closes[-BREAKOUT - 1:-1]
-        if window and close < max(window):
+        if not self._entry_ok(v, close):
             return HOLD
         v.pending = ("buy", t)
         return {"action": "buy", "pct": SIZE}
+
+    def _entry_ok(self, v, close):
+        """The entry test: fast EMA above slow, close above slow, and a 32-candle breakout.
+        Late-window fallback: an entry needs at least one filled trade to be prize-eligible,
+        so once an asset has seen 200 candles and nothing has filled anywhere yet, the
+        breakout confirmation is dropped and the plain trend signal is enough."""
+        if not (v.ema_f > v.ema_s and close > v.ema_s):
+            return False
+        if v.n >= 200 and not self.ever_traded:
+            return True
+        window = v.closes[-BREAKOUT - 1:-1]
+        return not window or close >= max(window)
 
 
 def parse_line(line):
